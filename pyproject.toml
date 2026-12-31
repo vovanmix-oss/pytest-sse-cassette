@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pytest-sse-cassette"
+version = "0.1.0"
+description = "Deterministic httpx sync & async streaming Server-Sent Events (SSE), MCP Streamable-HTTP, and NDJSON VCR cassette recorder, OPSEC secret redactor, and pytest plugin fixing vcrpy#989 hangs."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "vovanmix" }]
+requires-python = ">=3.10"
+dependencies = ["pytest>=8.0.0", "httpx>=0.24.0"]
+keywords = ["pytest", "vcr", "cassette", "sse", "httpx", "mcp", "fastmcp", "llm", "streaming"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Framework :: Pytest",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/vovanmix-oss/pytest-sse-cassette"
+Repository = "https://github.com/vovanmix-oss/pytest-sse-cassette"
+Issues = "https://github.com/vovanmix-oss/pytest-sse-cassette/issues"
+
+[project.entry-points.pytest11]
+sse_cassette = "pytest_sse_cassette.plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pytest_sse_cassette = ["py.typed"]
