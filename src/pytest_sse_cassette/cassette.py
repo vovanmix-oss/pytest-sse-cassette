@@ -5,6 +5,7 @@ import base64
 import codecs
 import hashlib
 import json
+import os
 import pathlib
 import time
 from typing import Any, AsyncIterator, Iterator
@@ -33,24 +34,24 @@ def _compute_signature(method: str, clean_url: str, clean_body: str | None, matc
 
 
 def _scrub_chunks_across_boundaries(chunks: list[dict[str, Any]]) -> None:
-    # Fast path: only run boundary-spanning scrub when 2+ utf8 chunks exist
-    utf8_indices = [i for i, c in enumerate(chunks) if c.get("encoding") == "utf8"]
-    if len(utf8_indices) < 2:
-        return
-    # Check adjacent pairs for secrets split across TCP chunk boundaries
-    for pos in range(len(utf8_indices) - 1):
-        i1 = utf8_indices[pos]
-        i2 = utf8_indices[pos + 1]
-        if i2 != i1 + 1:
+    # Scrub contiguous runs of utf8 chunks so secrets split across 2, 3, or N TCP chunks cannot leak
+    n = len(chunks)
+    i = 0
+    while i < n:
+        if chunks[i].get("encoding") != "utf8":
+            i += 1
             continue
-        s1 = str(chunks[i1]["data"])
-        s2 = str(chunks[i2]["data"])
-        combined = s1 + s2
-        scrubbed = scrub_text(combined)
-        if scrubbed != combined:
-            # Redaction spanned the boundary; preserve chunk 2 as empty and place scrubbed combined in chunk 1
-            chunks[i1]["data"] = scrubbed
-            chunks[i2]["data"] = ""
+        j = i
+        while j < n and chunks[j].get("encoding") == "utf8":
+            j += 1
+        if j - i >= 2:
+            combined = "".join(str(chunks[k]["data"]) for k in range(i, j))
+            scrubbed = scrub_text(combined)
+            if scrubbed != combined:
+                chunks[i]["data"] = scrubbed
+                for k in range(i + 1, j):
+                    chunks[k]["data"] = ""
+        i = j
 
 
 class _ReplayAsyncStream(httpx.AsyncByteStream):
@@ -256,7 +257,9 @@ class SseCassette:
             "generator": "pytest-sse-cassette",
             "interactions": self.interactions,
         }
-        self.path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp_path = self.path.with_name(f"{self.path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+        tmp_path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp_path, self.path)
         self.dirty = False
 
     def find_match(self, signature: str) -> dict[str, Any] | None:
