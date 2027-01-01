@@ -1,0 +1,13 @@
+# pytest-sse-cassette
+
+> Deterministic httpx sync & async streaming SSE, MCP Streamable-HTTP, and NDJSON VCR cassette recorder, secret redactor, and pytest plugin.
+
+## Pytest Integration
+- Fixture: `sse_cassette` (`sse_cassette.async_client()`, `sse_cassette.client()`, `sse_cassette.async_transport()`, `sse_cassette.sync_transport()`).
+- Marker: `@pytest.mark.sse_cassette(name=None, mode="auto|none|rewrite|all", match_body=True, replay_timing=False, redact_headers=None)`.
+- CLI options: `--sse-record-mode=auto|none|rewrite|all`, `--sse-cassette-dir=<dir>`.
+
+## Python API
+- `SseCassette(path, *, mode="auto", match_body=True, replay_timing=False, redact_headers=None)`
+- `AsyncSseCassetteTransport`, `SyncSseCassetteTransport`, `SseCassetteMissError`
+- `scrub_headers`, `scrub_text`, `scrub_url`

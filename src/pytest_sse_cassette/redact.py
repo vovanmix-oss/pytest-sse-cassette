@@ -66,7 +66,7 @@ def scrub_url(raw_url: str) -> str:
         query = urlencode(q)
     else:
         query = ""
-    return urlunsplit((parts.scheme, netloc, parts.path, query, parts.fragment))
+    return urlunsplit((parts.scheme, netloc, scrub_text(parts.path), query, scrub_text(parts.fragment)))
 
 
 def scrub_headers(

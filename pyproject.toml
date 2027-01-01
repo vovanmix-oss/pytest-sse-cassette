@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pytest-sse-cassette"
-version = "0.1.0"
+version = "0.1.1"
 description = "Deterministic httpx sync & async streaming Server-Sent Events (SSE), MCP Streamable-HTTP, and NDJSON VCR cassette recorder, OPSEC secret redactor, and pytest plugin fixing vcrpy#989 hangs."
 readme = "README.md"
 license = "MIT"
@@ -37,4 +37,4 @@ sse_cassette = "pytest_sse_cassette.plugin"
 where = ["src"]
 
 [tool.setuptools.package-data]
-pytest_sse_cassette = ["py.typed"]
+pytest_sse_cassette = ["py.typed", "llms.txt"]

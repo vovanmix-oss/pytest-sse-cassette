@@ -48,6 +48,9 @@ def sse_cassette(request: pytest.FixtureRequest) -> Iterator[SseCassette]:
         base_dir = pathlib.Path(request.node.path).parent / base_dir
 
     filename = f"{_slugify(request.node.name)}.sse.json"
+    match_body = True
+    replay_timing = False
+    redact_headers: list[str] | None = None
     if marker:
         if marker.args and isinstance(marker.args[0], str):
             filename = marker.args[0]
@@ -55,7 +58,19 @@ def sse_cassette(request: pytest.FixtureRequest) -> Iterator[SseCassette]:
             filename = marker.kwargs["name"]
         if "mode" in marker.kwargs and isinstance(marker.kwargs["mode"], str):
             mode = marker.kwargs["mode"]
+        if "match_body" in marker.kwargs:
+            match_body = bool(marker.kwargs["match_body"])
+        if "replay_timing" in marker.kwargs:
+            replay_timing = bool(marker.kwargs["replay_timing"])
+        if "redact_headers" in marker.kwargs and marker.kwargs["redact_headers"] is not None:
+            redact_headers = [str(h) for h in marker.kwargs["redact_headers"]]
 
-    cassette = SseCassette(base_dir / filename, mode=mode)
+    cassette = SseCassette(
+        base_dir / filename,
+        mode=mode,
+        match_body=match_body,
+        replay_timing=replay_timing,
+        redact_headers=redact_headers,
+    )
     yield cassette
     cassette.save()

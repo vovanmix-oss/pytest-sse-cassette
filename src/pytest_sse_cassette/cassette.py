@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import hashlib
 import json
 import pathlib
@@ -29,6 +30,27 @@ def _compute_signature(method: str, clean_url: str, clean_body: str | None, matc
         h.update(b"\n")
         h.update(clean_body.encode("utf-8"))
     return h.hexdigest()[:24]
+
+
+def _scrub_chunks_across_boundaries(chunks: list[dict[str, Any]]) -> None:
+    # Fast path: only run boundary-spanning scrub when 2+ utf8 chunks exist
+    utf8_indices = [i for i, c in enumerate(chunks) if c.get("encoding") == "utf8"]
+    if len(utf8_indices) < 2:
+        return
+    # Check adjacent pairs for secrets split across TCP chunk boundaries
+    for pos in range(len(utf8_indices) - 1):
+        i1 = utf8_indices[pos]
+        i2 = utf8_indices[pos + 1]
+        if i2 != i1 + 1:
+            continue
+        s1 = str(chunks[i1]["data"])
+        s2 = str(chunks[i2]["data"])
+        combined = s1 + s2
+        scrubbed = scrub_text(combined)
+        if scrubbed != combined:
+            # Redaction spanned the boundary; preserve chunk 2 as empty and place scrubbed combined in chunk 1
+            chunks[i1]["data"] = scrubbed
+            chunks[i2]["data"] = ""
 
 
 class _ReplayAsyncStream(httpx.AsyncByteStream):
@@ -86,11 +108,31 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
         self._textual = textual
         self._on_complete = on_complete
         self._chunks: list[dict[str, Any]] = []
+        self._decoder = codecs.getincrementaldecoder("utf-8")("strict") if textual else None
         self._finalized = False
+
+    def _record_part(self, part: bytes, delay_ms: float) -> None:
+        if self._decoder is not None:
+            try:
+                decoded = self._decoder.decode(part, final=False)
+                if decoded:
+                    self._chunks.append({"delayMs": delay_ms, "encoding": "utf8", "data": scrub_text(decoded)})
+                return
+            except UnicodeDecodeError:
+                self._decoder = None
+        self._chunks.append({"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")})
 
     def _finalize(self) -> None:
         if not self._finalized:
             self._finalized = True
+            if self._decoder is not None:
+                try:
+                    tail = self._decoder.decode(b"", final=True)
+                    if tail:
+                        self._chunks.append({"delayMs": 0.0, "encoding": "utf8", "data": scrub_text(tail)})
+                except UnicodeDecodeError:
+                    pass
+            _scrub_chunks_across_boundaries(self._chunks)
             self._on_complete(self._chunks)
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
@@ -101,18 +143,7 @@ class _RecordingAsyncStream(httpx.AsyncByteStream):
                 delay_ms = round(max(0.0, (now_t - last_t) * 1000.0), 2)
                 last_t = now_t
                 if part:
-                    if self._textual:
-                        try:
-                            decoded = part.decode("utf-8")
-                            self._chunks.append({"delayMs": delay_ms, "encoding": "utf8", "data": scrub_text(decoded)})
-                        except UnicodeDecodeError:
-                            self._chunks.append(
-                                {"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")}
-                            )
-                    else:
-                        self._chunks.append(
-                            {"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")}
-                        )
+                    self._record_part(part, delay_ms)
                     yield part
         finally:
             self._finalize()
@@ -135,11 +166,31 @@ class _RecordingSyncStream(httpx.SyncByteStream):
         self._textual = textual
         self._on_complete = on_complete
         self._chunks: list[dict[str, Any]] = []
+        self._decoder = codecs.getincrementaldecoder("utf-8")("strict") if textual else None
         self._finalized = False
+
+    def _record_part(self, part: bytes, delay_ms: float) -> None:
+        if self._decoder is not None:
+            try:
+                decoded = self._decoder.decode(part, final=False)
+                if decoded:
+                    self._chunks.append({"delayMs": delay_ms, "encoding": "utf8", "data": scrub_text(decoded)})
+                return
+            except UnicodeDecodeError:
+                self._decoder = None
+        self._chunks.append({"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")})
 
     def _finalize(self) -> None:
         if not self._finalized:
             self._finalized = True
+            if self._decoder is not None:
+                try:
+                    tail = self._decoder.decode(b"", final=True)
+                    if tail:
+                        self._chunks.append({"delayMs": 0.0, "encoding": "utf8", "data": scrub_text(tail)})
+                except UnicodeDecodeError:
+                    pass
+            _scrub_chunks_across_boundaries(self._chunks)
             self._on_complete(self._chunks)
 
     def __iter__(self) -> Iterator[bytes]:
@@ -150,18 +201,7 @@ class _RecordingSyncStream(httpx.SyncByteStream):
                 delay_ms = round(max(0.0, (now_t - last_t) * 1000.0), 2)
                 last_t = now_t
                 if part:
-                    if self._textual:
-                        try:
-                            decoded = part.decode("utf-8")
-                            self._chunks.append({"delayMs": delay_ms, "encoding": "utf8", "data": scrub_text(decoded)})
-                        except UnicodeDecodeError:
-                            self._chunks.append(
-                                {"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")}
-                            )
-                    else:
-                        self._chunks.append(
-                            {"delayMs": delay_ms, "encoding": "base64", "data": base64.b64encode(part).decode("ascii")}
-                        )
+                    self._record_part(part, delay_ms)
                     yield part
         finally:
             self._finalize()
@@ -284,6 +324,7 @@ class AsyncSseCassetteTransport(httpx.AsyncBaseTransport):
                 status_code=int(resp["status"]),
                 headers=list(resp.get("headers", {}).items()),
                 stream=_ReplayAsyncStream(resp.get("chunks", []), replay_timing=self.cassette.replay_timing),
+                request=request,
             )
 
         if self.cassette.mode == "none":
@@ -357,6 +398,7 @@ class SyncSseCassetteTransport(httpx.BaseTransport):
                 status_code=int(resp["status"]),
                 headers=list(resp.get("headers", {}).items()),
                 stream=_ReplaySyncStream(resp.get("chunks", []), replay_timing=self.cassette.replay_timing),
+                request=request,
             )
 
         if self.cassette.mode == "none":

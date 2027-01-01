@@ -108,3 +108,60 @@ def test_pytest_fixture_integration(sse_cassette: SseCassette) -> None:
             sse_cassette.path.unlink()
         if sse_cassette.path.parent.exists() and not any(sse_cassette.path.parent.iterdir()):
             sse_cassette.path.parent.rmdir()
+
+
+def test_split_utf8_multibyte_and_split_secret_across_chunks_and_direct_transport_replay(tmp_path: pathlib.Path) -> None:
+    cassette_file = tmp_path / "split_utf8.json"
+    emoji_bytes = "🚀".encode("utf-8")  # 4-byte UTF-8 sequence
+
+    class _SplitStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            # Split both a 4-byte emoji AND an OpenAI secret across chunk boundaries!
+            yield b"data: hi " + emoji_bytes[:2] + b""
+            yield emoji_bytes[2:] + b" sk-proj-splitsecret"
+            yield b"0123456789abcdef0123456789\n\n"
+
+        async def aclose(self) -> None:
+            return None
+
+    class _SplitTransport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_SplitStream())
+
+    async def _run() -> None:
+        c = SseCassette(cassette_file, mode="rewrite")
+        async with c.async_client(upstream=_SplitTransport()) as client:
+            async with client.stream(
+                "GET",
+                "http://localhost:8000/v1/sk-proj-pathsecret01234567890123456789#frag=ghp_1234567890abcdefghijklmnop",
+            ) as resp:
+                text = "".join([chunk async for chunk in resp.aiter_text()])
+                assert "🚀" in text
+        c.save()
+
+        raw = cassette_file.read_text(encoding="utf-8")
+        assert "splitsecret" not in raw
+        assert "pathsecret" not in raw
+        assert "ghp_1234567890" not in raw
+        assert "base64" not in raw  # incremental UTF-8 decoder prevented base64 fallback!
+
+        # Direct transport replay must attach request so raise_for_status() succeeds
+        c2 = SseCassette(cassette_file, mode="none")
+        transport = c2.async_transport()
+        req = httpx.Request(
+            "GET",
+            "http://localhost:8000/v1/sk-proj-pathsecret01234567890123456789#frag=ghp_1234567890abcdefghijklmnop",
+        )
+        replayed = await transport.handle_async_request(req)
+        replayed.raise_for_status()
+        await replayed.aread()
+        assert "🚀" in replayed.text
+        await transport.aclose()
+
+    asyncio.run(_run())
+
+
+@pytest.mark.sse_cassette(mode="rewrite", match_body=False, redact_headers=["x-custom-secret"])
+def test_marker_kwargs_forwarded(sse_cassette: SseCassette) -> None:
+    assert sse_cassette.match_body is False
+    assert "x-custom-secret" in sse_cassette.redact_headers
