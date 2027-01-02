@@ -17,3 +17,5 @@ __all__ = [
     "scrub_text",
     "scrub_url",
 ]
+from .cli import run_cli
+__all__ = [*__all__, 'run_cli']

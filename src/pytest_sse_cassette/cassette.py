@@ -8,7 +8,7 @@ import json
 import os
 import pathlib
 import time
-from typing import Any, AsyncIterator, Iterator
+from typing import Any, AsyncIterator, Iterator, cast
 
 import httpx
 
@@ -48,9 +48,11 @@ def _scrub_chunks_across_boundaries(chunks: list[dict[str, Any]]) -> None:
             combined = "".join(str(chunks[k]["data"]) for k in range(i, j))
             scrubbed = scrub_text(combined)
             if scrubbed != combined:
-                chunks[i]["data"] = scrubbed
-                for k in range(i + 1, j):
-                    chunks[k]["data"] = ""
+                total_delay = round(sum(float(chunks[k].get("delayMs", 0.0)) for k in range(i, j)), 2)
+                chunks[i : j] = [{"delayMs": total_delay, "encoding": "utf8", "data": scrubbed}]
+                n = len(chunks)
+                i += 1
+                continue
         i = j
 
 
@@ -337,7 +339,8 @@ class AsyncSseCassetteTransport(httpx.AsyncBaseTransport):
 
         live_resp = await self._get_upstream().handle_async_request(request)
         ct = live_resp.headers.get("content-type", "")
-        textual = _is_textual(ct)
+        ce = live_resp.headers.get("content-encoding", "").strip().lower()
+        textual = _is_textual(ct) and ce in ("", "identity")
         clean_resp_headers = scrub_headers(live_resp.headers.items(), self.cassette.redact_headers)
 
         def _commit(chunks: list[dict[str, Any]]) -> None:
@@ -359,12 +362,13 @@ class AsyncSseCassetteTransport(httpx.AsyncBaseTransport):
                 }
             )
 
-        wrapped_stream = _RecordingAsyncStream(live_resp.stream, textual, _commit)
+        wrapped_stream = _RecordingAsyncStream(cast(httpx.AsyncByteStream, live_resp.stream), textual, _commit)
         return httpx.Response(
             status_code=live_resp.status_code,
             headers=live_resp.headers,
             stream=wrapped_stream,
             extensions=live_resp.extensions,
+            request=request,
         )
 
     async def aclose(self) -> None:
@@ -411,7 +415,8 @@ class SyncSseCassetteTransport(httpx.BaseTransport):
 
         live_resp = self._get_upstream().handle_request(request)
         ct = live_resp.headers.get("content-type", "")
-        textual = _is_textual(ct)
+        ce = live_resp.headers.get("content-encoding", "").strip().lower()
+        textual = _is_textual(ct) and ce in ("", "identity")
         clean_resp_headers = scrub_headers(live_resp.headers.items(), self.cassette.redact_headers)
 
         def _commit(chunks: list[dict[str, Any]]) -> None:
@@ -433,12 +438,13 @@ class SyncSseCassetteTransport(httpx.BaseTransport):
                 }
             )
 
-        wrapped_stream = _RecordingSyncStream(live_resp.stream, textual, _commit)
+        wrapped_stream = _RecordingSyncStream(cast(httpx.SyncByteStream, live_resp.stream), textual, _commit)
         return httpx.Response(
             status_code=live_resp.status_code,
             headers=live_resp.headers,
             stream=wrapped_stream,
             extensions=live_resp.extensions,
+            request=request,
         )
 
     def close(self) -> None:

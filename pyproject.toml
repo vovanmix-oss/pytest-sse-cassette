@@ -30,6 +30,9 @@ Homepage = "https://github.com/vovanmix-oss/pytest-sse-cassette"
 Repository = "https://github.com/vovanmix-oss/pytest-sse-cassette"
 Issues = "https://github.com/vovanmix-oss/pytest-sse-cassette/issues"
 
+[project.scripts]
+pytest-sse-cassette = "pytest_sse_cassette.cli:main"
+
 [project.entry-points.pytest11]
 sse_cassette = "pytest_sse_cassette.plugin"
 
